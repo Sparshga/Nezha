@@ -1,0 +1,11 @@
+# large recorded traces — regenerate with record_bluesky.py
+trace.jsonl
+live_log.jsonl
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS
+.DS_Store

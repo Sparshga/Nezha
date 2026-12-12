@@ -1,0 +1,657 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{textcomp}
+\usepackage{booktabs,array,colortbl}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,calc,fit,backgrounds,decorations.pathreplacing}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{setspace}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\onehalfspacing
+\setlist{itemsep=2pt,topsep=4pt}
+\captionsetup{font=small,labelfont=bf}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+% colours (same as the presentation)
+\definecolor{navy}{HTML}{1F3A5F}
+\definecolor{ink2}{HTML}{5F5E58}
+\definecolor{panel}{HTML}{F4F4F0}
+\definecolor{ours}{HTML}{1BAF7A}
+\definecolor{oursdk}{HTML}{0F6E56}
+\definecolor{oursbg}{HTML}{E3F5EE}
+\definecolor{part}{HTML}{2A78D6}
+\definecolor{base}{HTML}{888780}
+\definecolor{basebg}{HTML}{EEEEEA}
+\definecolor{bad}{HTML}{B42318}
+
+\tikzset{
+  box/.style={draw=#1,fill=#1!8,rounded corners=2pt,line width=0.7pt,align=center,font=\footnotesize,inner sep=3pt},
+  box/.default=navy,
+  arr/.style={-{Stealth[length=2mm]},line width=0.8pt,color=ink2},
+  cell/.style={draw=ink2,minimum width=0.42cm,minimum height=0.42cm,font=\scriptsize,inner sep=0pt,fill=white},
+  live/.style={cell,fill=ours!35},
+  dead/.style={cell,fill=base!25,text=ink2},
+  lbl/.style={font=\footnotesize,text=ink2,align=center},
+}
+\lstdefinestyle{json}{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+  showstringspaces=false,breaklines=true,backgroundcolor=\color{panel},frame=none,
+  xleftmargin=6pt,xrightmargin=6pt}
+
+\begin{document}
+
+% ======================================================================= cover
+\begin{titlepage}
+\centering
+\vspace*{0.4cm}
+{\Large\bfseries Workload-Aware Key-Value Separation\\for Raft-Based Distributed Stores\par}
+\vspace{0.3cm}
+{\large Three improvements to Nezha, measured on live\\ Bluesky social-media traffic\par}
+\vspace{1.2cm}
+{\normalsize A project report submitted by\par}
+\vspace{0.4cm}
+\begin{tabular}{ll}
+\textbf{Shranay Malhotra} & IIT2023093\\
+\textbf{Harkirat Chadha} & IIT2023096\\
+\textbf{Sparsh Garg} & IIT2023186
+\end{tabular}\\[0.4cm]
+{\normalsize Board No.~8\par}
+\vspace{1.2cm}
+{\normalsize to the\par}
+\vspace{0.5cm}
+\includegraphics[width=4.2cm]{figs/logo.png}\\[0.6cm]
+{\large Department of Information Technology\par}
+{\large Indian Institute of Information Technology Allahabad\par}
+\vspace{0.6cm}
+{\normalsize November 2026\par}
+\end{titlepage}
+
+% ======================================================================= declaration
+\pagenumbering{roman}
+\setcounter{page}{2}
+\begin{center}
+{\large\bfseries Indian Institute of Information Technology Allahabad}\\[2pt]
+{\normalsize Department of Information Technology}\\[1cm]
+{\Large\bfseries DECLARATION}
+\end{center}
+\vspace{0.5cm}
+We hereby declare that the work reported in the project titled \textbf{``Workload-Aware Key-Value Separation for Raft-Based Distributed Stores: Three improvements to Nezha, measured on live Bluesky social-media traffic''} is a record of our own work carried out in the Department of Information Technology, Indian Institute of Information Technology Allahabad. The base design studied in this work, Nezha, and the related ideas we build on are credited to their authors and cited in the references.
+
+\vspace{2cm}
+\begin{flushright}
+\begin{tabular}{r}
+Shranay Malhotra (IIT2023093)\\[0.8cm]
+Harkirat Chadha (IIT2023096)\\[0.8cm]
+Sparsh Garg (IIT2023186)\\[0.8cm]
+Department of Information Technology\\
+IIIT Allahabad\\
+November 2026
+\end{tabular}
+\end{flushright}
+\clearpage
+
+% ======================================================================= acknowledgement
+\begin{center}
+{\Large\bfseries ACKNOWLEDGEMENT}
+\end{center}
+\vspace{0.5cm}
+We thank the Department of Information Technology, Indian Institute of Information Technology Allahabad, for the opportunity to carry out this project. We are grateful to the evaluation panel for their mid-semester feedback, which shaped this work: to test on real data instead of synthetic datasets, to test on a real application with a live demonstration, and to go beyond a size threshold alone.
+
+\vspace{1.5cm}
+\begin{flushright}
+\begin{tabular}{r}
+Shranay Malhotra (IIT2023093)\\
+Harkirat Chadha (IIT2023096)\\
+Sparsh Garg (IIT2023186)
+\end{tabular}
+\end{flushright}
+\clearpage
+
+% ======================================================================= abstract
+\begin{center}
+{\Large\bfseries Abstract}
+\end{center}
+\vspace{0.3cm}
+In a Raft-based key-value store, every value is stored twice on each server: once in the Raft log and once in the key-value store, which rewrites it again during compaction. Nezha (ICDE 2026) removes this duplication by keeping the value only in the Raft log, at the cost of two disk trips per read and a garbage collector (GC) that cleans the log.
+
+This project asks where Nezha wastes disk work on real social-media traffic, and whether that can be fixed without changing Raft. We recorded 15 minutes of live traffic from the public Bluesky stream (278,957 events) and identified three gaps: tiny values that still need two disk trips, a GC that runs on a schedule even when there is no garbage, and freshly written data that is read right away but always fetched from disk. We propose three switchable improvements: storing values under 4 KB inside the index, running GC only when at least 50\% of the log is garbage, and a write-through cache of the 20,000 most recent keys.
+
+Replaying the real trace, the three improvements together reduce disk reads per read from 1.95 to 0.36 ($-$82\%) and the data copied by GC from 436 MB to 2.7 MB, and the cache serves 54\% of reads of existing posts from memory. The trade-off is write amplification: 12.0 with all three, versus 3.7 for the GC change alone. This motivates a dynamic threshold as future scope.
+
+\clearpage
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+% ======================================================================= chapter 1
+\chapter{Background}
+
+\section{One User Write Becomes Many Disk Writes}
+A replicated key-value store answers three kinds of requests on a large on-disk dictionary: \texttt{put(key, value)} stores a value, \texttt{get(key)} returns it, and \texttt{delete(key)} removes it. To survive the crash of a machine, the data is kept on 3 servers, and a consensus protocol keeps the copies identical. The protocol considered in this project is Raft~\cite{raft}.
+
+In a Raft-based store, each server keeps every value in two separate structures, because each structure does a job the other cannot do.
+
+\begin{itemize}
+\item \textbf{The Raft log} records every write, in order. A write first reaches the leader server, which appends it to its log and copies the entry to the other servers. The write is final once 2 of the 3 servers have it. Because the log keeps the full history in order, it is what the servers use to agree on the same sequence of writes and to recover after a crash. However, the log is ordered by time, not by key, so finding the current value of one key in it would mean scanning the log.
+\item \textbf{The key-value store} holds the latest value of each key, so that \texttt{get(key)} is fast. Once a write is final, it is applied to this store. The store is typically an LSM-tree~\cite{lsm}, which collects writes in memory, writes them to disk as sorted files, and periodically merges those files in a step called compaction.
+\end{itemize}
+
+A bank works the same way: it keeps a transaction ledger, which is the history of every transaction in order, and the current balance, which can be looked up immediately. Both are needed, and they serve different purposes.
+
+The consequence is that one user write becomes many disk writes (Figure~\ref{fig:twostores}). The value is written once to the Raft log; then, inside the key-value store, it is written to the LSM-tree's write-ahead log (WAL), written again when the in-memory data is flushed to a sorted file, and rewritten every time compaction merges the file that contains it, so one user write becomes 4 or more disk writes. The ratio of the bytes written to disk to the bytes the user actually wrote is called the \textbf{write amplification}. A high write amplification wears out disks faster, and reads have to wait behind all these writes.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[node distance=0.5cm]
+  \node[box=part,minimum height=0.95cm,text width=2.0cm] (c) {Client write\\\textbf{value $v$}};
+  \node[box=navy,minimum height=0.95cm,text width=1.7cm,right=of c] (r) {Raft log};
+  \node[box=navy,minimum height=0.95cm,text width=1.5cm,right=1.3cm of r] (w) {WAL};
+  \node[box=navy,minimum height=0.95cm,text width=2.1cm,right=of w] (f) {flush to\\sorted file};
+  \node[box=navy,minimum height=0.95cm,text width=2.2cm,right=of f] (k) {compaction\\(repeated)};
+  \draw[arr] (c) -- (r); \draw[arr] (r) -- node[below,lbl]{apply} (w); \draw[arr] (w) -- (f); \draw[arr] (f) -- (k);
+  \node[circle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (r.north east) {1};
+  \node[circle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (w.north east) {2};
+  \node[circle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (f.north east) {3};
+  \node[rounded rectangle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (k.north east) {4, 5, \dots};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror},thick,navy] ([yshift=-4pt]r.south west) -- ([yshift=-4pt]r.south east);
+  \node[lbl,anchor=north] at ([yshift=-12pt]r.south) {\textbf{Raft log}: every write\\in order, for agreement\\and recovery};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror},thick,navy] ([yshift=-4pt]w.south west) -- ([yshift=-4pt]k.south east);
+  \node[lbl,anchor=north] at ([yshift=-12pt]$(w.south)!0.5!(k.south)$) {\textbf{Key-value store (LSM-tree)}:\\latest value of each key, for fast reads};
+\end{tikzpicture}}
+\caption{One user write becomes 4+ disk writes: once in the Raft log, then in the key-value store's WAL, its flush to a sorted file, and repeated compactions.}
+\label{fig:twostores}
+\end{figure}
+
+\section{Nezha: Keeping the Value Only in the Raft Log}
+Nezha (ICDE 2026)~\cite{nezha} removes the duplicate copy. It builds on the idea of key-value separation from WiscKey~\cite{wisckey}, in which values are kept in a separate log and the LSM-tree stores only small pointers. Nezha's observation is that a Raft-based store already has such a log: the Raft log itself. Nezha therefore treats the Raft log as the value log (ValueLog), and the key-value store keeps only each key's position in that log (Figure~\ref{fig:nezha}).
+
+\begin{itemize}
+\item \textbf{Gain:} each value is written once. The key-value store now holds small position entries instead of whole values, so compaction has much less data to rewrite.
+\item \textbf{Cost:} a read now needs 2 disk trips: one to look up the key's position in the key-value store, and one to fetch the value from the log. In addition, when a key is overwritten or deleted, its old version stays in the log as garbage. Nezha runs a garbage collector (GC) that copies the live values into a new file sorted by key, so that the old log files can be deleted. This sorted file contains the current state of every key, so it also serves as the Raft snapshot.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.15,transform shape]
+  \node[font=\small\bfseries,text=ink2] at (-3.9,2.25) {Before};
+  \node[box=navy,text width=2.8cm,minimum height=0.6cm] (rl) at (-3.9,1.4) {Raft log: \textbf{key + value}};
+  \node[box=navy,text width=2.8cm,minimum height=0.6cm] (ls) at (-3.9,0.2) {Key-value store: \textbf{key + value}};
+  \draw[arr] (rl) -- (ls);
+  \node[lbl,text=bad] at (-3.9,-0.6) {value stored twice};
+  \draw[-{Stealth[length=3mm]},line width=1.5pt,ours] (-1.9,0.8) -- (-1.0,0.8);
+  \node[font=\small\bfseries,text=oursdk] at (2.95,2.25) {Nezha (ICDE 2026)};
+  \node[draw=oursdk,fill=oursbg,rounded corners=2pt,minimum width=6.9cm,minimum height=0.62cm] (vl) at (2.95,1.4) {};
+  \node[anchor=west,font=\footnotesize] at (-0.4,1.4) {Raft log = \textbf{ValueLog}:};
+  \foreach \i in {0,...,4} \node[live,minimum width=0.45cm] at (3.95+\i*0.5,1.4) {v};
+  \node[box=navy,text width=3.8cm,minimum height=0.6cm] (ix) at (2.95,0.2) {Key-value store: \textbf{key $\rightarrow$ position} in the log};
+  \draw[arr,oursdk] (ix.north) -- (vl.south);
+  \node[lbl,text=oursdk] at (2.95,-0.6) {value stored \textbf{once}};
+\end{tikzpicture}
+\caption{Before and after Nezha: the value is stored only in the Raft log, and the key-value store keeps its position.}
+\label{fig:nezha}
+\end{figure}
+
+% ======================================================================= chapter 2
+\chapter{Problem and Real Data}
+
+\section{Where We Left Off at Mid-Semester}
+At mid-semester, we built an analytical cost model comparing three designs: a classic Raft + LSM store, Nezha, and a hybrid of the two with a size threshold. The model found that small values are cheaper to store inline, directly in the key-value store, than behind a pointer into the log. It placed the break-even size at about 1.6 KB for a workload with 50\% writes and about 29 KB for one with 5\% writes. That finding, however, was based on synthetic data only.
+
+The panel's feedback, and how this end-semester work responds to it, is summarised in Table~\ref{tab:feedback}. Instead of synthetic data, every result in this report comes from real live traffic recorded from the Bluesky social network. Instead of a model alone, we show the system running on that traffic in a live dashboard. And since a size threshold on its own was considered too generic, we propose three improvements, two of which are not about the threshold, and we tune the threshold itself on real data.
+
+\begin{table}[H]
+\centering
+\caption{Mid-semester panel feedback and our response}
+\label{tab:feedback}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{P{5cm}P{8cm}}
+\toprule
+\textbf{Panel feedback} & \textbf{Our response}\\
+\midrule
+No synthetic data & Real live Bluesky traffic\\
+Real application + live demo & Live dashboard on the Bluesky stream\\
+Threshold is too generic & Three improvements; threshold tuned on real data\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Problem Statement}
+The question this project addresses is:
+
+\begin{center}
+\textbf{Where does Nezha waste disk work on real social-media traffic,\\ and can we fix it without changing Raft?}
+\end{center}
+
+Studying Nezha's design against the Bluesky traffic, we identify three gaps. Each one follows from a property of social-media data.
+
+\begin{enumerate}
+\item \textbf{Tiny values.} In Nezha, every value goes through the pointer path, so even a 200-byte ``like'' needs 2 disk trips to read. On Bluesky, the median record is only 228 B, so this extra trip is paid on almost every read.
+\item \textbf{Blind GC.} Nezha's GC runs on a schedule, after a fixed amount of data has been written, even when there is no garbage to clean. On Bluesky, only 2.2\% of events are deletes and only 19 events (0.007\%) are updates, so records are rarely overwritten and very little garbage forms. Each scheduled run therefore copies live data without freeing much space.
+\item \textbf{Fresh data on disk.} On social media, a new post is read right away, when people see it, like it or reply to it. Yet in Nezha every read goes to disk. On Bluesky, 80\% of events are likes and reposts, which act on existing posts.
+\end{enumerate}
+
+\textbf{Our answer} is one switchable improvement per gap: a size threshold for gap 1, a garbage-aware GC for gap 2, and a recent-data cache for gap 3. Chapter~3 presents each of them.
+
+\section{Real Data: 15 Minutes of Live Bluesky Traffic}
+Bluesky is an open social network. Its public Jetstream service~\cite{jetstream} streams every action on the network, including every post, like, repost, follow and delete, as JSON messages, and it requires no login. We wrote a recorder in Python, using no external libraries, that connects to this stream over a WebSocket and saves each event, one per line, to a trace file. In 15 minutes it recorded 278,957 events (162 MB).
+
+The trace contains real user content, so only the type, size and time of events are ever shown, never their content. Table~\ref{tab:trace} summarises the trace, and Figure~\ref{fig:eventmix} shows the mix of events: likes dominate, followed by posts, reposts and follows, while deletes are rare. This confirms the properties behind the three gaps: most records are small, few are deleted, and most activity is directed at existing posts.
+
+\begin{table}[H]
+\centering
+\caption{The recorded Bluesky trace}
+\label{tab:trace}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{lr}
+\toprule
+Events & 278,957\\
+Writes / deletes & 272,759 / 6,198\\
+Reads (inferred) & 237,624\\
+Median record & 228 B\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/event_mix.pdf}
+\caption{What happened on Bluesky in our 15-minute recording.}
+\label{fig:eventmix}
+\end{figure}
+
+\section{From a Bluesky Event to Key-Value Operations}
+To replay the trace through a key-value store, each event is turned into one or more key-value operations. The key of a record is built from three fields of the event: \texttt{did} (the user's permanent identifier), \texttt{collection} (the record type, for example a like or a post) and \texttt{rkey} (the record's own identifier), giving key = \texttt{did/collection/rkey}. The value is the record itself. Listing~\ref{lst:event} shows one event, a ``like''; the identifiers are placeholders and some fields are trimmed.
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[style=json,caption={One Bluesky event (a ``like''), illustrative},label={lst:event},captionpos=b]
+{"did": "did:plc:abc123example",
+ "commit": {
+   "operation": "create",
+   "collection": "app.bsky.feed.like",
+   "rkey": "3lbxyz2k4a22",
+   "record": {"subject": {"uri":
+     "at://did:plc:def456example/app.bsky.feed.post/3lbxyq7m2c2"}}}}
+\end{lstlisting}
+\end{minipage}
+
+The mapping is given in Table~\ref{tab:mapping}. Creating or updating any record becomes a \texttt{put}, and deleting one becomes a \texttt{delete}. A like, a repost or a reply additionally becomes a \texttt{get} of the post it targets. The key of that post is obtained from the URI inside the record, such as \texttt{subject.uri} in Listing~\ref{lst:event}.
+
+\begin{table}[H]
+\centering
+\caption{Mapping Bluesky events to key-value operations}
+\label{tab:mapping}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{ll}
+\toprule
+\textbf{Bluesky event} & \textbf{Key-value operation}\\
+\midrule
+create / update & \texttt{put(key, record)}\\
+delete & \texttt{delete(key)}\\
+like, repost, reply & also \texttt{get(the target post)}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A like is also a read: the app had to show the post before the user could like it. The stream does not contain page views, so these inferred reads are the only reads we can observe.
+
+\section{What We Measure}
+We compare 5 configurations: the Nezha baseline, Nezha with each improvement alone (+ threshold, + garbage-aware GC, + recent cache), and Nezha with all three. Each configuration is tested by replaying the same real trace into a fresh store and measuring the metrics in Table~\ref{tab:metrics}. Disk reads per read and read time describe how fast reads are; the cache hit rate shows how many reads are answered from memory; write amplification and the data rewritten by GC describe how much disk writing the store does; and space amplification shows how much extra disk space it uses compared with the live data. All of these are counted exactly while replaying the real trace, not estimated from a model.
+
+\begin{table}[H]
+\centering
+\caption{Metrics and what ``better'' means}
+\label{tab:metrics}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{P{4.2cm}P{6.4cm}l}
+\toprule
+\textbf{Metric} & \textbf{Meaning} & \textbf{Better}\\
+\midrule
+Disk reads per read & disk trips one \texttt{get} needs & lower\\
+Read time (p50 / p99) & typical / worst 1-in-100 read & lower\\
+Cache hit rate & reads served from memory & higher\\
+Write amplification & disk bytes written per user byte & lower\\
+GC data rewritten & live data copied by cleanup & lower\\
+Space amplification & disk used $\div$ live data & lower\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ======================================================================= chapter 3
+\chapter{Proposed Improvements}
+Each of the three improvements below addresses one of the gaps in Section~2.2. Each is a switch that can be turned on or off independently, so its effect can be measured alone and in combination with the others.
+
+\section{Improvement 1: Store Tiny Values Inline}
+\subsection{Design}
+Values under a threshold $T$ are stored inside the index, that is, in the key-value store itself, while bigger values keep Nezha's path, with a pointer in the index and the value in the log. With Nezha, a read takes 2 disk trips: one to the index to get the pointer, and one to the log to get the value. For a value under $T$, the index already holds the value, so the read takes 1 disk trip (Figure~\ref{fig:readpath}).
+
+\begin{itemize}
+\item \textbf{Why:} a 228-byte record is smaller than one disk block, so a second disk trip to fetch it costs far more than the value is worth.
+\item \textbf{Choice of $T$:} we use our mid-semester break-even formula, described below, measured on the real trace.
+\end{itemize}
+
+\textbf{Choosing $T$ with our mid-semester formula.} The mid-semester cost model defines the break-even size $v^{*}$ as the smallest value size at which Nezha's pointer path costs no more than storing the value inline (the original design):
+\begin{equation}
+v^{*} = \min\{\, v : C_{\text{Nezha}}(v) \le C_{\text{Orig}}(v)\,\}, \qquad C = f_w\,C_{put} + (1-f_w)\,C_{get},
+\label{eq:breakeven}
+\end{equation}
+where $f_w$ is the fraction of operations that are writes, and $C_{put}$ and $C_{get}$ are the costs of one write and one read. We measured it on the real Bluesky trace by testing $T$ = 1, 4 and 16 KB, which gives $v^{*}$ = 4 KB, so we chose $T$ = 4 KB. Figure~\ref{fig:sizecdf} shows the record sizes with the three tested thresholds.
+
+The related idea of selective separation, in which only large values are separated, comes from HashKV~\cite{hashkv}. Our part is applying it inside Nezha's Raft-log design and tuning the threshold on real data.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.35cm,scale=1.25,transform shape]
+  \node[lbl,anchor=west] at (-0.45,1.55) {\textbf{Nezha:} 2 disk trips};
+  \node[box=part] (g1) at (0,0.95) {get(k)};
+  \node[box=navy,right=of g1] (i1) {index: k $\rightarrow$ ptr};
+  \node[box=navy,right=of i1] (v1) {log: value};
+  \draw[arr] (g1) -- (i1); \draw[arr] (i1) -- (v1);
+  \node[circle,fill=bad,text=white,font=\tiny\bfseries,inner sep=1pt] at (i1.north east) {1};
+  \node[circle,fill=bad,text=white,font=\tiny\bfseries,inner sep=1pt] at (v1.north east) {2};
+  \node[lbl,anchor=west] at (-0.45,0.15) {\textbf{Ours, if value $< T$:} 1 disk trip};
+  \node[box=part] (g2) at (0,-0.45) {get(k)};
+  \node[box=oursdk,right=of g2] (i2) {index: k $\rightarrow$ \textbf{value}};
+  \draw[arr] (g2) -- (i2);
+  \node[circle,fill=ours,text=white,font=\tiny\bfseries,inner sep=1pt] at (i2.north east) {1};
+\end{tikzpicture}
+\caption{Read path with Nezha (2 disk trips) and with Improvement 1 for a value under $T$ (1 disk trip).}
+\label{fig:readpath}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{figs/size_cdf.pdf}
+\caption{Bluesky record sizes, with the tested thresholds of 1, 4 and 16 KB.}
+\label{fig:sizecdf}
+\end{figure}
+
+\subsection{Results}
+Table~\ref{tab:imp1} compares Nezha with Improvement 1. Disk reads per read fall from 1.95 to 0.95, because almost every \texttt{get} now finds its value directly in the index. The p99 read time falls from 61 to 37\,\textmu s. The data rewritten by GC falls from 436 MB to 2.8 MB, because inline values have no pointer into the log, so GC only has to copy the few large values. Write amplification falls from 23.0 to 12.0.
+
+Table~\ref{tab:sweep} gives the threshold sweep. Raising $T$ from 1 KB to 4 KB lowers disk reads per read from 1.08 to 0.95, but raising it further to 16 KB gives exactly the same result. 4 KB is therefore the smallest threshold that gives the full benefit ($v^{*}$ = 4 KB); 16 KB adds nothing. Only 67 records (4 KB or larger) still take Nezha's path.
+
+The cost is that inline values return to the LSM-tree and get compacted along with it, so writes rise compared with Improvement 2 alone. This is the trade-off discussed in Chapter~4.
+
+\begin{table}[H]
+\centering
+\caption{Improvement 1: Nezha versus + threshold}
+\label{tab:imp1}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{lrrr}
+\toprule
+& \textbf{Nezha} & \textbf{+ threshold} & \textbf{Change}\\
+\midrule
+Disk reads per read & 1.95 & 0.95 & $-$51\%\\
+p99 read time & 61\,\textmu s & 37\,\textmu s & $-$40\%\\
+GC data rewritten & 436 MB & 2.8 MB & $-$99\%\\
+Write amplification & 23.0 & 12.0 & $-$48\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Threshold sweep: disk reads per read}
+\label{tab:sweep}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{ccc}
+\toprule
+1 KB & \textbf{4 KB} & 16 KB\\
+\midrule
+1.08 & \textbf{0.95} & 0.95\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section[Improvement 2: Clean Only When There Is Garbage]{Improvement 2: Clean Only When\\There Is Garbage}
+\subsection{Design}
+Nezha runs GC every $S$ bytes written, regardless of how much of the log is garbage. We run GC only when
+\begin{equation}
+\frac{\text{garbage}}{\text{log size}} \;\geq\; 50\%.
+\end{equation}
+\begin{itemize}
+\item Garbage is counted exactly on every overwrite and delete, with no scanning: each time a key's old version becomes obsolete, its size is added to a garbage counter.
+\item \textbf{Why 50\%:} to free the garbage, GC must copy all the live data into a new file. Below 50\% garbage, the live data is larger than the garbage, so GC copies more data than it frees.
+\item \textbf{Why for social media:} posts and likes are rarely overwritten (Bluesky has only 2.2\% deletes and 19 updates), so the log fills with live data and garbage builds up slowly.
+\end{itemize}
+The related idea of cost-benefit cleaning comes from log-structured file systems~\cite{lfs}. We keep Nezha's GC itself unchanged and change only when it runs. Figure~\ref{fig:gctrigger} contrasts the two triggers on Bluesky: Nezha's size trigger fires 8 times during the trace, while garbage stays near 2\%, far below our 50\% trigger.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=0.75cm,y=0.05cm]
+  \draw[->,ink2] (0,0) -- (9.6,0) node[right,lbl]{data written};
+  \draw[->,ink2] (0,0) -- (0,64) node[above,lbl]{garbage \%};
+  \draw[dashed,oursdk,thick] (0,50) -- (9.3,50);
+  \node[font=\footnotesize,text=oursdk,anchor=south west] at (0.1,50.5) {our trigger: 50\%};
+  \node[font=\footnotesize,text=oursdk,anchor=north] at (4.7,45) {never reached $\Rightarrow$ \textbf{0 GC runs}};
+  \draw[bad,thick] (0,0) -- (1,1.5) -- (2,2.1) -- (3,1.8) -- (4,2.4) -- (5,2.2) -- (6,2.6) -- (7,2.3) -- (8,2.5) -- (9,2.4);
+  \node[font=\footnotesize,text=bad,anchor=south] at (4.7,5) {Bluesky garbage: about 2\%};
+  \foreach \x in {1,...,8} {\draw[navy,thick] (\x,0) -- (\x,-5); \node[font=\scriptsize,text=navy] at (\x,-10) {GC};}
+  \node[lbl,text=navy,anchor=north] at (4.7,-15) {Nezha: 8 GC runs anyway};
+\end{tikzpicture}
+\caption{Nezha's size trigger runs GC 8 times; garbage on Bluesky stays near 2\%, so our 50\% trigger is never reached.}
+\label{fig:gctrigger}
+\end{figure}
+
+\subsection{Results}
+With Nezha's size trigger, 8 GC runs copied 436 MB to free only 1.1 MB (Figure~\ref{fig:gcres}). Each run copies all the live data written so far, and since almost none of it is garbage, nearly all of that copying is wasted. With the garbage trigger, garbage never reached 50\%, so 0 runs were needed, and write amplification fell from 23.0 to 3.7. The only cost of not cleaning was a slightly larger disk footprint: space amplification went from 1.27 to 1.29. Table~\ref{tab:imp2} summarises these results.
+
+\begin{table}[H]
+\centering
+\caption{Improvement 2: results}
+\label{tab:imp2}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{lrr}
+\toprule
+& \textbf{Nezha} & \textbf{+ garbage-aware GC}\\
+\midrule
+GC runs & 8 & 0\\
+GC data copied & 436 MB & 0 MB\\
+GC data freed & 1.1 MB & 0 MB\\
+Write amplification & 23.0 & 3.7\\
+Space amplification & 1.27 & 1.29\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On a workload with frequent updates, garbage would build up and the garbage trigger would run GC, but only once cleaning frees at least as much data as it copies.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{figs/chart_gc_rewritten.pdf}
+\caption{Data rewritten by cleanup (GC) in each configuration.}
+\label{fig:gcres}
+\end{figure}
+
+\section{Improvement 3: A Cache for Recent Data}
+\subsection{Design}
+\begin{itemize}
+\item The cache keeps the 20,000 most recent keys in memory, and evicts the least recently used key when it is full.
+\item \textbf{Write-through:} a new post is cached the moment it is written, not only after it is first read, so the very first reads of a new post can already be served from memory.
+\item Small values are cached whole, so a hit costs 0 disk trips. Large values are cached as their location in the log, so a hit costs 1 trip and skips the index lookup.
+\item \textbf{GC epoch:} GC moves values to a new file, so a cached location can become wrong after a GC. Each cached location is therefore tagged with a GC epoch, a counter that GC increases by one every time it runs. Locations from before a GC carry an old epoch and are ignored, and the read falls back to the index (Figure~\ref{fig:epoch}). This needs no scan of the cache.
+\end{itemize}
+\textbf{Why for social media:} 80\% of Bluesky events are likes and reposts, each a read of a post, often minutes after it is written, while the post is still among the most recent keys.
+
+\textbf{Memory cost:} about 5 MB, for 20,000 records of typical size.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+  \node[lbl,anchor=west] at (-0.2,3.0) {\textbf{Cache} (in memory)};
+  \node[cell,minimum width=1.9cm,anchor=west,font=\footnotesize] at (-0.5,2.4) {like/3lb\dots};
+  \node[live,minimum width=4.2cm,anchor=west,font=\footnotesize] at (1.4,2.4) {value (228 B)};
+  \node[cell,minimum width=1.9cm,anchor=west,font=\footnotesize] at (-0.5,1.9) {post/3lc\dots};
+  \node[cell,minimum width=4.2cm,anchor=west,font=\footnotesize,fill=part!15] at (1.4,1.9) {epoch 3, file 7, offset 4096};
+  \node[box=navy,text width=4.2cm] (gc) at (2.5,0.85) {GC runs: \textbf{epoch 3 $\rightarrow$ 4}};
+  \node[box=oursdk,text width=4.6cm] (rd) at (2.5,-0.4) {cached epoch 3 $\neq$ 4\\$\Rightarrow$ ignore it, use the index};
+  \draw[arr] (gc) -- (rd);
+\end{tikzpicture}
+\caption{The cache stores small values whole and large values as a location tagged with the GC epoch.}
+\label{fig:epoch}
+\end{figure}
+
+\subsection{Results}
+Table~\ref{tab:imp3} and Figure~\ref{fig:cache} show the results. With the recent cache, 54\% of reads are served from memory, and disk reads per read fall from 1.95 to 1.46. The typical (p50) read time falls from 15.7 to 14.5\,\textmu s and the p99 read time from 61.1 to 55.1\,\textmu s. Write amplification is unchanged at 23.0, because the cache only affects reads.
+
+More than half of the reads of existing posts never touch the disk. This figure is optimistic: only posts created during the recording can be measured, and those are recent by definition, so they are more likely to be in the cache than older posts would be.
+
+\begin{table}[H]
+\centering
+\caption{Improvement 3: results}
+\label{tab:imp3}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{lrr}
+\toprule
+& \textbf{Nezha} & \textbf{+ recent cache}\\
+\midrule
+Cache hit rate & -- & 54\%\\
+Disk reads per read & 1.95 & 1.46\\
+p50 read time & 15.7\,\textmu s & 14.5\,\textmu s\\
+p99 read time & 61.1\,\textmu s & 55.1\,\textmu s\\
+Write amplification & 23.0 & 23.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{figs/chart_cache_imp3.pdf}
+\caption{Improvement 3 compared with the Nezha baseline: disk reads per read and reads served from memory.}
+\label{fig:cache}
+\end{figure}
+
+% ======================================================================= chapter 4
+\chapter{Results}
+
+\section{All Configurations on the Same Real Trace}
+Table~\ref{tab:all} compares all five configurations. Each row is a fresh store fed the same 278,957 real events, so the rows differ only in which improvements are switched on.
+
+Reading the table row by row: the threshold alone halves disk reads per read and almost eliminates GC copying; the garbage-aware GC alone gives the lowest write amplification, 3.7, but does not change reads; the cache alone lowers disk reads per read to 1.46 and serves 54\% of reads from memory, but does not change writes. With all three, the read improvements add up: disk reads per read fall to 0.36, the p99 read time to 35.3\,\textmu s, and GC copies only 2.7 MB.
+
+\begin{table}[H]
+\centering
+\caption{All configurations on the same real trace}
+\label{tab:all}
+\renewcommand{\arraystretch}{1.35}
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Configuration} & \textbf{Disk reads} & \textbf{p99 read} & \textbf{Cache} & \textbf{GC copied} & \textbf{Write}\\
+& \textbf{per read} & \textbf{(\textmu s)} & \textbf{hit} & \textbf{(MB)} & \textbf{amp.}\\
+\midrule
+\rowcolor{basebg} Nezha baseline & 1.95 & 61.1 & -- & 436 & 23.0\\
++ threshold (4 KB) & 0.95 & 36.5 & -- & 2.8 & 12.0\\
++ garbage-aware GC & 1.95 & 52.2 & -- & 0 & 3.7\\
++ recent cache & 1.46 & 55.1 & 54\% & 436 & 23.0\\
+\rowcolor{oursbg} \textbf{All three} & \textbf{0.36} & \textbf{35.3} & \textbf{65\%} & \textbf{2.7} & 12.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three observations follow from the table:
+\begin{itemize}
+\item \textbf{Reads: gains stack.} The threshold halves disk reads per read (1.95 $\rightarrow$ 0.95), because most values are now found directly in the index; adding the cache brings them down to 0.36, because recent values are served from memory.
+\item \textbf{GC: waste removed.} Nezha's size trigger copied 436 MB. The garbage trigger and the threshold each bring this under 3 MB: the garbage trigger by not running GC when there is little garbage, and the threshold by leaving GC very few large values to copy.
+\item \textbf{Writes: the cost.} Write amplification is lowest with the GC trigger alone (3.7). Inline values raise it back to 12.0, because they are stored in the LSM-tree and rewritten by its compaction.
+\end{itemize}
+
+\section[Key Takeaways: Impact and Engineering Trade-off]{Key Takeaways: Impact and\\Engineering Trade-off}
+Table~\ref{tab:kpi} summarises the impact of the three improvements together, compared with the Nezha baseline.
+
+\begin{table}[H]
+\centering
+\caption{Impact of the improvements}
+\label{tab:kpi}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{lcl}
+\toprule
+\textbf{Metric} & \textbf{Impact} & \textbf{Detail}\\
+\midrule
+Disk reads per read & $-$82\% & 1.95 $\rightarrow$ 0.36 (all three)\\
+Data copied by GC & $-$99\% & 436 MB $\rightarrow$ 2.7 MB\\
+Reads served from memory & 54\% & recent cache alone\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:tradeoff} places every configuration by its read cost (disk reads per read) and its write cost (write amplification); lower is better on both axes. The Nezha baseline sits at the top right, the worst on both. The garbage-aware GC alone and the combination of all three form the trade-off frontier: no configuration is better than either of them on both axes at once.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\linewidth]{figs/tradeoff.pdf}
+\caption{Read cost versus write cost of every configuration. The dashed line joins the two configurations on the trade-off frontier.}
+\label{fig:tradeoff}
+\end{figure}
+
+\textbf{Engineering verdict:}
+\begin{itemize}
+\item \textbf{No configuration wins on both axes.} All three improvements give the cheapest reads, while the GC trigger alone gives the cheapest writes (3.7 versus 12.0). Inline values cost writes in exchange for reads: they make reads faster, but they bring values back into the LSM-tree, where compaction rewrites them.
+\item \textbf{Choose by workload.} For a read-heavy feed, such as timelines and likes, all three improvements give the cheapest reads. For write-heavy ingestion, the GC trigger and the cache keep writes lowest.
+\item \textbf{For social media, all three wins.} Real social-media feeds are read-heavy, since our inferred reads are only a lower bound on real reads, and all three improvements together give the cheapest reads.
+\end{itemize}
+
+\section{Challenges and Limitations}
+\textbf{Challenges we solved:}
+\begin{itemize}
+\item \textbf{Blocked live feeds.} Live feeds were blocked on cloud machines, so we recorded the Bluesky stream on our own laptop.
+\item \textbf{No page-view data.} The stream does not say who viewed which post, so reads were inferred from likes and replies.
+\item \textbf{Posts from before the recording.} 91\% of reads hit posts made before the recording started, which are not in the store. These are counted separately, not as cache misses, so they do not distort the cache hit rate.
+\item \textbf{Stale cache entries.} Cache entries that store a location become stale after GC moves the values; this is handled with GC epochs.
+\end{itemize}
+
+\textbf{Limitations:}
+\begin{itemize}
+\item \textbf{Single node.} The prototype has no Raft replication. Our improvements do not change replication, so it was left unchanged.
+\item \textbf{Blocking GC.} Our GC blocks other operations while it runs, whereas Nezha's does not, so we compare bytes, not pauses.
+\item \textbf{Inflated baseline write amplification.} Our GC rewrites every index pointer after it moves the values, which inflates the baseline's write amplification. The MB copied by GC is exact.
+\item \textbf{Short trace.} The trace covers 15 minutes, and the cache hit rate is optimistic, as explained in Section~3.3.2.
+\item \textbf{Credit.} Nezha's GC design is theirs; we changed only its trigger.
+\end{itemize}
+
+% ======================================================================= chapter 5
+\chapter{Conclusion and Future Scope}
+
+\section{Conclusion}
+This project tested Nezha, a Raft-based key-value store that keeps each value only in the Raft log, on real social-media traffic.
+\begin{itemize}
+\item Nezha has three gaps on real social-media traffic: tiny values still need 2 disk trips, GC runs even when there is no garbage, and freshly written data is always read from disk.
+\item We proposed three switchable fixes, a 4 KB threshold for inline values, a garbage-aware GC trigger and a write-through cache for recent data, and tested them on 278,957 real Bluesky events.
+\item Together, they give 82\% fewer disk reads per read and 99\% less GC copying, at the cost of more write work than the GC fix alone.
+\end{itemize}
+
+\textbf{Answer to our question:} Nezha wastes disk work on tiny values, blind GC and fresh-data reads, and all three can be fixed without changing Raft.
+
+\section{Future Scope}
+\begin{enumerate}
+\item \textbf{The garbage trigger inside Nezha's non-blocking GC}, so that it can be evaluated without our prototype's blocking GC.
+\item \textbf{The same record-replay-measure method on other real applications}: recording live traffic, replaying it through the store and counting every byte, as done here for Bluesky.
+\item \textbf{A dynamic threshold} that adapts to the workload, since the best configuration depends on whether the workload is read-heavy or write-heavy.
+\end{enumerate}
+
+% ======================================================================= references
+\renewcommand{\bibname}{References}
+\addcontentsline{toc}{chapter}{References}
+\begin{thebibliography}{9}
+\bibitem{nezha} Nezha. \emph{IEEE ICDE 2026}. arXiv:2603.09122.
+\bibitem{raft} D. Ongaro and J. Ousterhout. In Search of an Understandable Consensus Algorithm. \emph{USENIX ATC 2014}.
+\bibitem{lsm} P. O'Neil, E. Cheng, D. Gawlick, E. O'Neil. The Log-Structured Merge-Tree (LSM-Tree). \emph{Acta Informatica}, 1996.
+\bibitem{wisckey} L. Lu, T. S. Pillai, A. C. Arpaci-Dusseau, R. H. Arpaci-Dusseau. WiscKey: Separating Keys from Values in SSD-Conscious Storage. \emph{USENIX FAST 2016}.
+\bibitem{hashkv} H. H. W. Chan et al. HashKV: Enabling Efficient Updates in KV Storage via Hashing. \emph{USENIX ATC 2018}.
+\bibitem{lfs} M. Rosenblum and J. Ousterhout. The Design and Implementation of a Log-Structured File System. \emph{ACM TOCS}, 1992.
+\bibitem{jetstream} Bluesky Social. Jetstream. github.com/bluesky-social/jetstream.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,702 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[scaled=0.92]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,calc,fit,backgrounds,decorations.pathreplacing}
+\usepackage{booktabs,array,colortbl,multirow}
+\usepackage{tcolorbox}
+\usepackage{listings}
+\usepackage{graphicx}
+\usepackage{amssymb}
+\usepackage{textcomp}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+% ------------------------------------------------------------------ colours
+\definecolor{navy}{HTML}{1F3A5F}
+\definecolor{ink}{HTML}{1F1F1E}
+\definecolor{ink2}{HTML}{5F5E58}
+\definecolor{rule}{HTML}{D9D8D2}
+\definecolor{panel}{HTML}{F4F4F0}
+\definecolor{ours}{HTML}{1BAF7A}
+\definecolor{oursdk}{HTML}{0F6E56}
+\definecolor{oursbg}{HTML}{E3F5EE}
+\definecolor{part}{HTML}{2A78D6}
+\definecolor{partbg}{HTML}{E4EEFA}
+\definecolor{base}{HTML}{888780}
+\definecolor{basebg}{HTML}{EEEEEA}
+\definecolor{bad}{HTML}{B42318}
+\definecolor{badbg}{HTML}{FBE9E7}
+\definecolor{warn}{HTML}{B45309}
+\definecolor{warnbg}{HTML}{FDF2E2}
+
+% ------------------------------------------------------------------ theme
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=navy}
+\setbeamercolor{alerted text}{fg=oursdk}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.35cm}\hspace*{-0.05cm}{\usebeamerfont{frametitle}\color{navy}\insertframetitle}\par
+  \vspace*{0.08cm}{\color{ours}\rule{1.6cm}{2pt}}\vspace*{-0.1cm}}
+\setbeamertemplate{footline}{%
+  \hbox to \paperwidth{\hspace*{0.5cm}{\tiny\color{ink2}Workload-aware key-value separation \;\textbar\; Board No.~8 \;\textbar\; IIIT Allahabad}\hfill{\tiny\color{ink2}\insertframenumber}\hspace*{0.5cm}}\vspace*{0.22cm}}
+\setbeamertemplate{itemize item}{\color{ours}\raisebox{0.15ex}{\scalebox{0.8}{$\blacksquare$}}}
+\setbeamertemplate{itemize subitem}{\color{ink2}--}
+\setbeamertemplate{enumerate item}{\color{navy}\bfseries\insertenumlabel.}
+\setlength{\leftmargini}{1.2em}
+\setbeamersize{text margin left=0.55cm,text margin right=0.55cm}
+
+
+
+% ------------------------------------------------------------------ helpers
+\newtcolorbox{keybox}[1][]{colback=panel,colframe=panel,boxrule=0pt,arc=2mm,left=2.5mm,right=2.5mm,top=1.5mm,bottom=1.5mm,fontupper=\small,#1}
+\newtcolorbox{oursbox}[1][]{colback=oursbg,colframe=oursbg,boxrule=0pt,arc=2mm,left=2.5mm,right=2.5mm,top=1.5mm,bottom=1.5mm,fontupper=\small,#1}
+\newtcolorbox{warnbox}[1][]{colback=warnbg,colframe=warnbg,boxrule=0pt,arc=2mm,left=2.5mm,right=2.5mm,top=1.5mm,bottom=1.5mm,fontupper=\small,#1}
+\newtcolorbox{badbox}[1][]{colback=badbg,colframe=badbg,boxrule=0pt,arc=2mm,left=2.5mm,right=2.5mm,top=1.5mm,bottom=1.5mm,fontupper=\small,#1}
+\newcommand{\hl}[1]{\textcolor{oursdk}{\textbf{#1}}}
+\newcommand{\bd}[1]{\textcolor{bad}{\textbf{#1}}}
+\newcommand{\muted}[1]{\textcolor{ink2}{#1}}
+\newcommand{\cnum}[2]{\tikz[baseline=(n.base)]\node[circle,fill=#1,text=white,inner sep=1.2pt,font=\scriptsize\bfseries](n){#2};}
+\newcommand{\lograw}[4]{\foreach \i in {1,...,#3} \node[cell,fill=part!15] at (#1+\i,#2) {\i};
+  \node[anchor=east,font=\scriptsize\bfseries,text=ink] at (#1+0.4,#2) {#4};}
+\newcommand{\tup}[1]{\textcolor{oursdk}{\textbf{#1}}}
+\newcommand{\tdn}[1]{\textcolor{bad}{\textbf{#1}}}
+\newcommand{\teq}[1]{\textcolor{ink2}{#1}}
+\newcommand{\credit}[1]{{\scriptsize\color{ink2}#1}}
+
+\tikzset{
+  box/.style={draw=#1,fill=#1!8,rounded corners=2pt,line width=0.7pt,align=center,font=\scriptsize,inner sep=3pt},
+  box/.default=navy,
+  arr/.style={-{Stealth[length=2mm]},line width=0.8pt,color=ink2},
+  cell/.style={draw=ink2,minimum width=0.42cm,minimum height=0.42cm,font=\tiny,inner sep=0pt,fill=white},
+  live/.style={cell,fill=ours!35},
+  dead/.style={cell,fill=base!25,text=ink2},
+  lbl/.style={font=\scriptsize,text=ink2,align=center},
+  ev/.style={draw=#1,fill=#1!8,rounded corners=2pt,line width=0.7pt,align=left,font=\tiny,inner sep=3pt,text width=4.6cm},
+  db/.style={cylinder,shape border rotate=90,aspect=0.22,draw=navy,fill=navy!8,minimum width=0.9cm,minimum height=0.85cm,font=\scriptsize,align=center,inner sep=1pt},
+}
+
+\lstdefinestyle{json}{basicstyle=\ttfamily\scriptsize,columns=fullflexible,keepspaces=true,
+  stringstyle=\color{oursdk},showstringspaces=false,breaklines=true,
+  backgroundcolor=\color{panel},frame=none,xleftmargin=4pt,xrightmargin=4pt,aboveskip=2pt,belowskip=2pt}
+
+\title{Workload-Aware Key-Value Separation for Raft-Based Distributed Stores}
+\subtitle{Three improvements to Nezha, measured on live Bluesky social-media traffic}
+
+% ======================================================================
+\newcommand{\tile}[3]{\begin{tcolorbox}[colback=#1,colframe=#1,boxrule=0pt,arc=2mm,height=2.5cm,valign=center,halign=center,left=2mm,right=2mm]
+{\fontsize{20}{22}\selectfont\bfseries\color{oursdk}#2}\\[4pt]{\small #3}\end{tcolorbox}}
+\newcommand{\kpi}[3]{\begin{tcolorbox}[colback=oursbg,colframe=oursbg,boxrule=0pt,arc=2mm,height=1.7cm,valign=center,halign=center,left=1mm,right=1mm,top=1mm,bottom=1mm]
+{\fontsize{19}{21}\selectfont\bfseries\color{oursdk}#1}\\[3pt]{\small\bfseries #2}\\[1pt]{\scriptsize\color{ink2}#3}\end{tcolorbox}}
+\begin{document}
+
+% ------------------------------------------------------------------ title
+\begin{frame}[plain,noframenumbering]
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[navy] (current page.north west) rectangle ($(current page.north east)+(0,-5.3)$);
+  \fill[ours] ($(current page.north west)+(1.1,-4.55)$) rectangle ++(2.2,0.09);
+  \node[anchor=north west,text=white,font=\fontsize{21}{25}\selectfont\bfseries,align=left,text width=14cm] at ($(current page.north west)+(1.05,-1.0)$) {Workload-Aware Key-Value Separation\\for Raft-Based Distributed Stores};
+  \node[anchor=north west,text=white!85!navy,font=\normalsize,align=left,text width=13.5cm] at ($(current page.north west)+(1.1,-3.1)$) {Three improvements to Nezha, measured on live Bluesky social-media traffic};
+  \node[anchor=north west,align=left,font=\small,text=ink] at ($(current page.north west)+(1.1,-5.95)$) {%
+    \begin{tabular}{@{}l@{\hspace{0.6cm}}l@{}}
+    \textbf{Shranay Malhotra} & IIT2023093\\
+    \textbf{Harkirat Chadha} & IIT2023096\\
+    \textbf{Sparsh Garg} & IIT2023186
+    \end{tabular}};
+  \node[anchor=north east,align=right,font=\small,text=ink2] at ($(current page.north east)+(-1.1,-5.95)$) {Board No.~8\\Department of Information Technology\\IIIT Allahabad};
+\end{tikzpicture}
+\end{frame}
+
+
+
+\begin{frame}{Background: one user write becomes many disk writes}
+\centering
+\vspace{2pt}
+\begin{tikzpicture}[node distance=0.45cm]
+  \node[box=part,minimum height=0.85cm,text width=1.45cm] (c) {Client write\\\textbf{value $v$}};
+  \node[box=navy,minimum height=0.85cm,text width=1.45cm,right=of c] (r) {Raft log};
+  \node[box=navy,minimum height=0.85cm,text width=1.45cm,right=0.9cm of r] (w) {WAL};
+  \node[box=navy,minimum height=0.85cm,text width=1.45cm,right=of w] (f) {flush to\\sorted file};
+  \node[box=navy,minimum height=0.85cm,text width=1.75cm,right=of f] (k) {compaction\\(repeated)};
+  \draw[arr] (c) -- (r); \draw[arr] (r) -- node[below,lbl]{apply} (w); \draw[arr] (w) -- (f); \draw[arr] (f) -- (k);
+  \node[circle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (r.north east) {1};
+  \node[circle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (w.north east) {2};
+  \node[circle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (f.north east) {3};
+  \node[rounded rectangle,fill=bad,text=white,font=\scriptsize\bfseries,inner sep=1.5pt] at (k.north east) {4, 5, \dots};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror},thick,navy] ([yshift=-4pt]r.south west) -- ([yshift=-4pt]r.south east);
+  \node[lbl,anchor=north] at ([yshift=-12pt]r.south) {\textbf{Raft log}: every write\\in order, for agreement\\and recovery};
+  \draw[decorate,decoration={brace,amplitude=5pt,mirror},thick,navy] ([yshift=-4pt]w.south west) -- ([yshift=-4pt]k.south east);
+  \node[lbl,anchor=north] at ([yshift=-12pt]$(w.south)!0.5!(k.south)$) {\textbf{Key-value store (LSM-tree)}:\\latest value of each key, for fast reads};
+\end{tikzpicture}
+\vspace{6pt}
+
+\small Raft copies the log to 3 servers; a write is final once 2 of them have it.
+\vspace{6pt}
+
+\begin{keybox}[width=0.86\linewidth]
+\centering
+\textbf{Why two stores?} Like a bank: a transaction ledger (the history) and the current balance (fast to look up).
+\end{keybox}
+\vspace{2pt}
+\begin{badbox}[width=0.86\linewidth]
+\centering
+One user write becomes \textbf{4+ disk writes} (\textbf{write amplification}): disks wear out faster, and reads wait behind writes.
+\end{badbox}
+\credit{Raft: Ongaro and Ousterhout, 2014. \quad LSM-tree: O'Neil et al., 1996.}
+\end{frame}
+
+
+\begin{frame}{Background: Nezha keeps the value only in the Raft log}
+\centering
+\vspace{6pt}
+\begin{tikzpicture}
+  \node[font=\small\bfseries,text=ink2] at (-3.9,2.25) {Before};
+  \node[box=navy,text width=2.8cm,minimum height=0.6cm] (rl) at (-3.9,1.4) {Raft log: \textbf{key + value}};
+  \node[box=navy,text width=2.8cm,minimum height=0.6cm] (ls) at (-3.9,0.2) {Key-value store: \textbf{key + value}};
+  \draw[arr] (rl) -- (ls);
+  \node[lbl,text=bad] at (-3.9,-0.6) {value stored twice};
+  \draw[-{Stealth[length=3mm]},line width=1.5pt,ours] (-1.9,0.8) -- (-1.0,0.8);
+  \node[font=\small\bfseries,text=oursdk] at (2.3,2.25) {Nezha (ICDE 2026)};
+  \node[draw=oursdk,fill=oursbg,rounded corners=2pt,minimum width=5.4cm,minimum height=0.62cm] (vl) at (2.3,1.4) {};
+  \node[anchor=west,font=\scriptsize] at (-0.3,1.4) {Raft log = \textbf{ValueLog}:};
+  \foreach \i in {0,...,4} \node[live,minimum width=0.45cm] at (2.55+\i*0.5,1.4) {v};
+  \node[box=navy,text width=3.8cm,minimum height=0.6cm] (ix) at (2.3,0.2) {Key-value store: \textbf{key $\rightarrow$ position} in the log};
+  \draw[arr,oursdk] (ix.north) -- (vl.south);
+  \node[lbl,text=oursdk] at (2.3,-0.6) {value stored \textbf{once}};
+\end{tikzpicture}
+\vspace{14pt}
+\begin{columns}[T]
+\begin{column}{0.46\textwidth}
+\begin{oursbox}
+\textbf{Gain:} each value is written once.
+\end{oursbox}
+\end{column}
+\begin{column}{0.46\textwidth}
+\begin{warnbox}
+\textbf{Cost:} reads need 2 disk trips, and old versions pile up, so a GC cleans the log. Its sorted output also serves as the Raft snapshot.
+\end{warnbox}
+\end{column}
+\end{columns}
+\credit{Nezha (ICDE 2026, arXiv:2603.09122), building on WiscKey (FAST 2016).}
+\end{frame}
+
+
+
+
+\begin{frame}{Where we left off at mid-sem}
+\begin{columns}[T]
+\begin{column}{0.42\textwidth}
+\textbf{Mid-sem}
+\begin{itemize}\setlength{\itemsep}{6pt}
+\item Cost model: Raft + LSM vs.\ Nezha vs.\ a \textbf{hybrid with a size threshold}.
+\item Finding: \textbf{small values are cheaper inline}; break-even $\approx$\,1.6 KB at 50\% writes, $\approx$\,29 KB at 5\% writes.
+\item But: synthetic data only.
+\end{itemize}
+\end{column}
+\begin{column}{0.56\textwidth}
+\textbf{Panel feedback $\rightarrow$ our response}\\[6pt]
+\small
+\renewcommand{\arraystretch}{1.6}
+\begin{tabular}{@{}P{2.4cm}P{4.0cm}@{}}
+\toprule
+No synthetic data & \textbf{Real live Bluesky traffic}\\
+Real app + live demo & \textbf{Live dashboard} on the Bluesky stream\\
+Threshold is too generic & \textbf{Three improvements}; threshold \textbf{tuned on real data}\\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Problem: three gaps on a social-media workload}
+\begin{oursbox}
+\centering\textbf{Where does Nezha waste disk work on real social-media traffic, and can we fix it without changing Raft?}
+\end{oursbox}
+\vspace{6pt}
+\begin{columns}[T]
+\begin{column}{0.32\textwidth}
+\begin{keybox}[height=3.2cm]
+\textbf{\textcolor{part}{1. Tiny values}}\\[4pt]
+Even a 200-byte "like" needs 2 disk trips to read.\\[6pt]
+\textbf{Bluesky:} median record \textbf{228 B}
+\end{keybox}
+\end{column}
+\begin{column}{0.32\textwidth}
+\begin{keybox}[height=3.2cm]
+\textbf{\textcolor{part}{2. Blind GC}}\\[4pt]
+GC runs on a schedule, even with no garbage to clean.\\[6pt]
+\textbf{Bluesky:} only \textbf{2.2\%} deletes and \textbf{19} updates (0.007\%)
+\end{keybox}
+\end{column}
+\begin{column}{0.32\textwidth}
+\begin{keybox}[height=3.2cm]
+\textbf{\textcolor{part}{3. Fresh data on disk}}\\[4pt]
+New posts are read right away, yet every read goes to disk.\\[6pt]
+\textbf{Bluesky:} \textbf{80\%} of events are likes and reposts
+\end{keybox}
+\end{column}
+\end{columns}
+\vspace{6pt}
+{\small\textbf{Our answer:} one switchable improvement per gap: \textbf{1} $\rightarrow$ size threshold, \textbf{2} $\rightarrow$ garbage-aware GC, \textbf{3} $\rightarrow$ recent cache.}
+\end{frame}
+
+
+\begin{frame}{Real data: 15 minutes of live Bluesky traffic}
+\begin{columns}[c]
+\begin{column}{0.4\textwidth}
+\begin{itemize}\setlength{\itemsep}{6pt}
+\item \textbf{Bluesky}'s public \textbf{Jetstream} streams every post, like, repost, follow and delete as JSON.
+\item Our Python recorder (WebSocket, no libraries) saved \textbf{278,957 events} in 15 minutes (162 MB).
+\item Only type, size and time are shown, never content.
+\end{itemize}
+\vspace{4pt}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Writes / deletes & 272,759 / 6,198\\
+Reads (inferred) & 237,624\\
+Median record & 228 B\\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.58\textwidth}
+\centering
+\includegraphics[width=\linewidth]{figs/event_mix.pdf}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}[fragile]{From a Bluesky event to key-value operations}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\textbf{\small One event (a "like")}\\[3pt]
+\begin{lstlisting}[style=json]
+{"did": "did:plc:abc123example",
+ "commit": {
+   "operation": "create",
+   "collection": "app.bsky.feed.like",
+   "rkey": "3lbxyz2k4a22",
+   "record": {"subject": {"uri":
+     "at://did:plc:def456example/app.bsky.feed.post/3lbxyq7m2c2"}}}}
+\end{lstlisting}
+{\scriptsize\muted{Illustrative: placeholder ids, fields trimmed.}}
+\end{column}
+\begin{column}{0.46\textwidth}
+\textbf{\small Key} \small = \texttt{did/collection/rkey}\quad \textbf{Value} = the record (JSON)\\[6pt]
+\small
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{@{}P{2.1cm}P{3.5cm}@{}}
+\toprule
+create / update & \texttt{put(key, record)}\\
+delete & \texttt{delete(key)}\\
+like, repost, reply & also \texttt{get(the target post)}\\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\vspace{10pt}
+\begin{keybox}
+\centering
+\textbf{A like is also a read:} the app had to show the post before it could be liked.
+\end{keybox}
+\end{frame}
+
+
+\begin{frame}{What we measure}
+\centering
+\small
+\renewcommand{\arraystretch}{1.6}
+\begin{tabular}{@{}P{3.6cm}P{6.2cm}l@{}}
+\toprule
+\textbf{Metric} & \textbf{Meaning} & \textbf{Better}\\
+\midrule
+Disk reads per read & disk trips one \texttt{get} needs & lower\\
+Read time (p50 / p99) & typical / worst 1-in-100 read & lower\\
+Cache hit rate & reads served from memory & higher\\
+Write amplification & disk bytes written per user byte & lower\\
+GC data rewritten & live data copied by cleanup & lower\\
+Space amplification & disk used $\div$ live data & lower\\
+\bottomrule
+\end{tabular}
+\vspace{8pt}
+
+\begin{keybox}[width=0.92\linewidth]
+\textbf{Setup:} the same real trace is replayed into a fresh store for each of \textbf{5 configurations}: Nezha baseline, + threshold, + garbage-aware GC, + recent cache, and all three. Every metric is counted exactly, not estimated.
+\end{keybox}
+\end{frame}
+
+
+
+
+
+\begin{frame}{Improvement 1: store tiny values inline}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\centering
+\vspace{4pt}
+\begin{tikzpicture}[node distance=0.35cm]
+  \node[lbl,anchor=west] at (-0.45,1.55) {\textbf{Nezha:} 2 disk trips};
+  \node[box=part] (g1) at (0,0.95) {get(k)};
+  \node[box=navy,right=of g1] (i1) {index: k $\rightarrow$ ptr};
+  \node[box=navy,right=of i1] (v1) {log: value};
+  \draw[arr] (g1) -- (i1); \draw[arr] (i1) -- (v1);
+  \node[circle,fill=bad,text=white,font=\tiny\bfseries,inner sep=1pt] at (i1.north east) {1};
+  \node[circle,fill=bad,text=white,font=\tiny\bfseries,inner sep=1pt] at (v1.north east) {2};
+  \node[lbl,anchor=west] at (-0.45,0.15) {\textbf{Ours, if value $< T$:} 1 disk trip};
+  \node[box=part] (g2) at (0,-0.45) {get(k)};
+  \node[box=oursdk,right=of g2] (i2) {index: k $\rightarrow$ \textbf{value}};
+  \draw[arr] (g2) -- (i2);
+  \node[circle,fill=ours,text=white,font=\tiny\bfseries,inner sep=1pt] at (i2.north east) {1};
+\end{tikzpicture}
+\vspace{10pt}
+
+\raggedright
+\begin{itemize}\setlength{\itemsep}{6pt}
+\item Values under $T$ live \textbf{inside the index}; big ones keep Nezha's path.
+\item \textbf{Why:} a 228-byte record is smaller than one disk block.
+\end{itemize}
+\vspace{6pt}
+\credit{Related idea: selective separation (HashKV, ATC 2018).}
+\end{column}
+\begin{column}{0.5\textwidth}
+\begin{keybox}
+\textbf{Choosing $T$ with our mid-sem formula}\\[3pt]
+\centering
+$v^{*} = \min\{\, v : C_{\text{Nezha}}(v) \le C_{\text{Orig}}(v)\,\}$\\[2pt]
+$C = f_w\,C_{put} + (1-f_w)\,C_{get}$\\[4pt]
+\raggedright
+Measured on the real Bluesky trace (1, 4, 16 KB):\\[2pt]\centering\textbf{$v^{*}$ = 4 KB} $\Rightarrow$ \textbf{$T$ = 4 KB}
+\end{keybox}
+\vspace{2pt}
+\centering
+\includegraphics[height=3.0cm]{figs/size_cdf.pdf}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Improvement 1: results}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+& \textbf{Nezha} & \textbf{+ threshold} & \\
+\midrule
+Disk reads per read & 1.95 & 0.95 & \hl{$-$51\%}\\
+p99 read time & 61\,\textmu s & 37\,\textmu s & \hl{$-$40\%}\\
+GC data rewritten & 436 MB & 2.8 MB & \hl{$-$99\%}\\
+Write amplification & 23.0 & 12.0 & \hl{$-$48\%}\\
+\bottomrule
+\end{tabular}
+\vspace{10pt}
+
+\textbf{Threshold sweep:} disk reads per read\\[3pt]
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}ccc@{}}
+\toprule
+1 KB & \textbf{4 KB} & 16 KB\\
+\midrule
+1.08 & \hl{0.95} & 0.95\\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.46\textwidth}
+\begin{oursbox}
+\textbf{4 KB} is the smallest threshold that gives the full benefit ($v^{*}$ = 4 KB); 16 KB adds nothing. Only 67 records ($\geq$\,4 KB) still take Nezha's path.
+\end{oursbox}
+\vspace{4pt}
+\begin{warnbox}
+\textbf{Cost:} inline values return to the LSM-tree and get compacted, so writes rise compared with improvement 2 alone.
+\end{warnbox}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Improvement 2: clean only when there is garbage}
+\begin{columns}[c]
+\begin{column}{0.48\textwidth}
+\begin{keybox}
+\centering
+Nezha: GC every $S$ bytes written\\[4pt]
+\textbf{Ours: GC when} $\dfrac{\textbf{garbage}}{\textbf{log size}} \geq \textbf{50\%}$
+\end{keybox}
+\vspace{4pt}
+\begin{itemize}\setlength{\itemsep}{5pt}
+\item Garbage is counted exactly on every overwrite and delete, with no scanning.
+\item \textbf{Why 50\%:} below it, GC copies more data than it frees.
+\item \textbf{Why for social media:} posts and likes are rarely overwritten; Bluesky has only \textbf{2.2\%} deletes and \textbf{19} updates.
+\end{itemize}
+\credit{Related idea: cost-benefit cleaning in log-structured file systems (1992).}
+\end{column}
+\begin{column}{0.5\textwidth}
+\centering
+\begin{tikzpicture}[x=0.55cm,y=0.042cm]
+  \draw[->,ink2] (0,0) -- (9.6,0) node[above left,lbl]{data written $\rightarrow$};
+  \draw[->,ink2] (0,0) -- (0,64) node[above,lbl]{garbage \%};
+  \draw[dashed,oursdk,thick] (0,50) -- (9.3,50);
+  \node[font=\scriptsize,text=oursdk,anchor=south west] at (0.1,50.5) {our trigger: 50\%};
+  \node[font=\scriptsize,text=oursdk,anchor=north] at (4.7,45) {never reached $\Rightarrow$ \textbf{0 GC runs}};
+  \draw[bad,thick] (0,0) -- (1,1.5) -- (2,2.1) -- (3,1.8) -- (4,2.4) -- (5,2.2) -- (6,2.6) -- (7,2.3) -- (8,2.5) -- (9,2.4);
+  \node[font=\scriptsize,text=bad,anchor=south] at (4.7,5) {Bluesky garbage: about 2\%};
+  \foreach \x in {1,...,8} {\draw[navy,thick] (\x,0) -- (\x,-5); \node[font=\tiny,text=navy] at (\x,-10) {GC};}
+  \node[lbl,text=navy,anchor=north] at (4.7,-15) {Nezha: 8 GC runs anyway};
+\end{tikzpicture}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Improvement 2: results}
+\begin{columns}[c]
+\begin{column}{0.48\textwidth}
+\centering
+\includegraphics[width=\linewidth]{figs/chart_gc_rewritten.pdf}
+\end{column}
+\begin{column}{0.5\textwidth}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+& \textbf{Nezha} & \textbf{+ garbage-aware GC}\\
+\midrule
+GC runs & 8 & \hl{0}\\
+GC data copied & 436 MB & \hl{0 MB}\\
+GC data freed & 1.1 MB & 0 MB\\
+Write amplification & 23.0 & \hl{3.7}\\
+Space amplification & 1.27 & 1.29\\
+\bottomrule
+\end{tabular}
+\vspace{6pt}
+\begin{badbox}
+\textbf{Size trigger:} 8 runs copied \textbf{436 MB} to free only \textbf{1.1 MB}.
+\end{badbox}
+\vspace{2pt}
+\begin{oursbox}
+\textbf{Garbage trigger:} garbage never reached 50\%, so \textbf{0 runs} were needed, for 0.02 extra space amplification.
+\end{oursbox}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Improvement 3: a cache for recent data}
+\begin{columns}[c]
+\begin{column}{0.48\textwidth}
+\begin{itemize}\setlength{\itemsep}{7pt}
+\item Keeps the \textbf{20,000 most recent} keys in memory.
+\item \textbf{Write-through:} a new post is cached the moment it is written.
+\item Small values are cached whole (\textbf{0 disk trips}); large ones as their location (\textbf{1 trip}).
+\item \textbf{GC epoch:} GC moves values, so locations from before a GC are ignored.
+\end{itemize}
+\vspace{4pt}
+\small\textbf{Why for social media:} \textbf{80\%} of Bluesky events are likes and reposts, each a read of a post, often minutes after it is written.\\[3pt]
+\textbf{Memory cost:} about 5 MB (20,000 records of typical size).
+\end{column}
+\begin{column}{0.5\textwidth}
+\centering
+\begin{tikzpicture}
+  \node[lbl,anchor=west] at (-0.2,3.0) {\textbf{Cache} (in memory)};
+  \node[cell,minimum width=1.1cm,anchor=west,font=\scriptsize] at (0,2.4) {like/3lb\dots};
+  \node[live,minimum width=3.1cm,anchor=west,font=\scriptsize] at (1.1,2.4) {value (228 B)};
+  \node[cell,minimum width=1.1cm,anchor=west,font=\scriptsize] at (0,1.9) {post/3lc\dots};
+  \node[cell,minimum width=3.1cm,anchor=west,font=\scriptsize,fill=part!15] at (1.1,1.9) {epoch 3, file 7, offset 4096};
+  \node[box=navy,text width=3.9cm] (gc) at (2.1,0.85) {GC runs: \textbf{epoch 3 $\rightarrow$ 4}};
+  \node[box=oursdk,text width=4.4cm] (rd) at (2.1,-0.4) {cached epoch 3 $\neq$ 4\\$\Rightarrow$ ignore it, use the index};
+  \draw[arr] (gc) -- (rd);
+\end{tikzpicture}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Improvement 3: results}
+\begin{columns}[c]
+\begin{column}{0.42\textwidth}
+\centering
+\includegraphics[width=\linewidth]{figs/chart_cache_imp3.pdf}
+\end{column}
+\begin{column}{0.56\textwidth}
+\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+& \textbf{Nezha} & \textbf{+ recent cache}\\
+\midrule
+Cache hit rate & -- & \hl{54\%}\\
+Disk reads per read & 1.95 & \hl{1.46}\\
+p50 read time & 15.7\,\textmu s & 14.5\,\textmu s\\
+p99 read time & 61.1\,\textmu s & 55.1\,\textmu s\\
+Write amplification & 23.0 & 23.0\\
+\bottomrule
+\end{tabular}
+\vspace{8pt}
+\begin{oursbox}
+More than half of the reads of existing posts \textbf{never touch the disk}.
+\end{oursbox}
+\vspace{2pt}
+\muted{\scriptsize Optimistic: only posts created during the recording can be measured, and those are recent.}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+
+
+
+\begin{frame}{All configurations on the same real trace}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Configuration} & \textbf{Disk reads} & \textbf{p99 read} & \textbf{Cache} & \textbf{GC copied} & \textbf{Write}\\
+& \textbf{per read} & \textbf{(\textmu s)} & \textbf{hit} & \textbf{(MB)} & \textbf{amp.}\\
+\midrule
+\rowcolor{basebg} Nezha baseline & 1.95 & 61.1 & -- & 436 & 23.0\\
++ threshold (4 KB) & 0.95 & 36.5 & -- & 2.8 & 12.0\\
++ garbage-aware GC & 1.95 & 52.2 & -- & 0 & \hl{3.7}\\
++ recent cache & 1.46 & 55.1 & 54\% & 436 & 23.0\\
+\rowcolor{oursbg} \textbf{All three} & \hl{0.36} & \hl{35.3} & \hl{65\%} & \hl{2.7} & 12.0\\
+\bottomrule
+\end{tabular}\\[2pt]
+{\scriptsize\muted{Each row: a fresh store fed the same 278,957 real events.}}
+\vspace{6pt}
+
+\begin{columns}[T]
+\begin{column}{0.32\textwidth}
+\begin{oursbox}[height=2.15cm]
+\raggedright \textbf{Reads: gains stack.} The threshold halves disk reads (1.95 $\rightarrow$ 0.95); adding the cache brings them to \textbf{0.36}.
+\end{oursbox}
+\end{column}
+\begin{column}{0.32\textwidth}
+\begin{oursbox}[height=2.15cm]
+\raggedright \textbf{GC: waste removed.} The size trigger copied 436 MB; the garbage trigger and the threshold each bring it to \textbf{under 3 MB}.
+\end{oursbox}
+\end{column}
+\begin{column}{0.32\textwidth}
+\begin{warnbox}[height=2.15cm]
+\raggedright \textbf{Writes: the cost.} Lowest with the GC trigger alone (\textbf{3.7}); inline values raise it back to \textbf{12.0}.
+\end{warnbox}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Key takeaways: impact and engineering trade-off}
+\begin{columns}[T]
+\begin{column}{0.32\textwidth}
+\kpi{$-$82\%}{Disk reads per read}{1.95 $\rightarrow$ 0.36 (all three)}
+\end{column}
+\begin{column}{0.32\textwidth}
+\kpi{$-$99\%}{Data copied by GC}{436 MB $\rightarrow$ 2.7 MB}
+\end{column}
+\begin{column}{0.32\textwidth}
+\kpi{54\%}{Reads served from memory}{recent cache alone}
+\end{column}
+\end{columns}
+\vspace{4pt}
+\begin{columns}[c]
+\begin{column}{0.5\textwidth}
+\centering
+\includegraphics[height=3.95cm]{figs/tradeoff.pdf}
+\end{column}
+\begin{column}{0.48\textwidth}
+\small
+\textbf{Engineering verdict}
+\begin{itemize}\setlength{\itemsep}{4pt}
+\item \textbf{No configuration wins on both axes.} All three gives the cheapest reads; the GC trigger alone gives the cheapest writes (3.7 vs.\ 12.0).
+\item \textbf{Choose by workload:} read-heavy feed $\rightarrow$ \textbf{all three}; write-heavy ingestion $\rightarrow$ \textbf{GC trigger + cache}.
+\item \textbf{For social media, all three wins:} real feeds are read-heavy (our reads are only a lower bound), and all three gives the cheapest reads.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Challenges and limitations}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Challenges we solved}
+\begin{itemize}\small\setlength{\itemsep}{5pt}
+\item Live feeds were blocked on cloud machines $\rightarrow$ recorded on our laptop.
+\item No page-view data $\rightarrow$ reads inferred from likes and replies.
+\item 91\% of reads hit posts made before recording $\rightarrow$ counted separately, not as cache misses.
+\item Stale cache entries after GC $\rightarrow$ GC epochs.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{warnbox}
+\textbf{Limitations}
+\begin{itemize}\setlength{\itemsep}{4pt}
+\item Single node: no Raft replication (unchanged by our ideas).
+\item Our GC blocks, so we compare bytes, not pauses.
+\item Our GC rewrites every index pointer, which inflates the baseline's write amplification; the MB copied by GC is exact.
+\item 15-minute trace; cache hit rate is optimistic.
+\item Nezha's GC design is theirs; we changed only its trigger.
+\end{itemize}
+\end{warnbox}
+\end{column}
+\end{columns}
+\end{frame}
+
+
+\begin{frame}{Conclusion and future scope}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{What we showed}
+\begin{itemize}\setlength{\itemsep}{6pt}
+\item Nezha has three gaps on real social-media traffic.
+\item Three switchable fixes, tested on 278,957 real Bluesky events.
+\item Together: \hl{82\% fewer disk reads per read} and \hl{99\% less GC copying}.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Future scope}
+\begin{enumerate}\setlength{\itemsep}{6pt}
+\item Garbage trigger inside Nezha's non-blocking GC.
+\item The same record-replay-measure method on other real applications.
+\item \textbf{Dynamic threshold} that adapts to the workload.
+\end{enumerate}
+\end{column}
+\end{columns}
+\vspace{12pt}
+\begin{oursbox}
+\centering
+\textbf{Answer to our question:} Nezha wastes disk work on tiny values, blind GC and fresh-data reads, and all three can be fixed \textbf{without changing Raft}.
+\end{oursbox}
+\end{frame}
+
+\begin{frame}{References}
+\scriptsize
+\begin{enumerate}\setlength{\itemsep}{4pt}
+\item Nezha. \emph{IEEE ICDE 2026}. arXiv:2603.09122.
+\item D. Ongaro and J. Ousterhout. In Search of an Understandable Consensus Algorithm. \emph{USENIX ATC 2014}.
+\item P. O'Neil, E. Cheng, D. Gawlick, E. O'Neil. The Log-Structured Merge-Tree (LSM-Tree). \emph{Acta Informatica}, 1996.
+\item L. Lu, T. S. Pillai, A. C. Arpaci-Dusseau, R. H. Arpaci-Dusseau. WiscKey: Separating Keys from Values in SSD-Conscious Storage. \emph{USENIX FAST 2016}.
+\item H. H. W. Chan et al. HashKV: Enabling Efficient Updates in KV Storage via Hashing. \emph{USENIX ATC 2018}.
+\item M. Rosenblum and J. Ousterhout. The Design and Implementation of a Log-Structured File System. \emph{ACM TOCS}, 1992.
+\item Bluesky Social. Jetstream. github.com/bluesky-social/jetstream.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}[plain,noframenumbering]
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[navy] (current page.south west) rectangle (current page.north east);
+  \node[text=white,font=\fontsize{30}{34}\selectfont\bfseries] at ($(current page.center)+(0,0.5)$) {Thank you};
+  \fill[ours] ($(current page.center)+(-1,-0.25)$) rectangle ++(2,0.08);
+  \node[text=white!80!navy,font=\large] at ($(current page.center)+(0,-0.9)$) {Questions?};
+\end{tikzpicture}
+\end{frame}
+
+
+\end{document}
